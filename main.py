@@ -1,6 +1,6 @@
-import urllib.request
 import urllib.parse
 import urllib.error
+import requests
 import json
 import subprocess
 import hashlib
@@ -32,6 +32,37 @@ def get_screen_resolution():
     except:
         return "1920x1080"
 
+DEFAULT_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Accept": "*/*",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://wallhaven.cc/",
+}
+
+API_HEADERS = {
+    **DEFAULT_HEADERS,
+    "Accept": "application/json",
+}
+
+SESSION = requests.Session()
+
+
+def _http_get_json(url, timeout=10):
+    response = SESSION.get(url, headers=API_HEADERS, timeout=timeout)
+    response.raise_for_status()
+    return response.json()
+
+
+def _http_download(url, dest_path, timeout=20, headers=None):
+    req_headers = headers or DEFAULT_HEADERS
+    response = SESSION.get(url, headers=req_headers, stream=True, timeout=timeout)
+    response.raise_for_status()
+    with open(dest_path, 'wb') as f:
+        for chunk in response.iter_content(chunk_size=8192):
+            if chunk:
+                f.write(chunk)
+
 
 def search_wallhaven(query, min_resolution="1920x1080", limit=10):
     """
@@ -51,10 +82,8 @@ def search_wallhaven(query, min_resolution="1920x1080", limit=10):
         params['atleast'] = min_resolution
 
     url = f"{base_url}?{urllib.parse.urlencode(params)}"
-
-    with urllib.request.urlopen(url, timeout=10) as response:
-        data = json.loads(response.read())
-        return data['data'][:limit]
+    data = _http_get_json(url, timeout=10)
+    return data['data'][:limit]
 
 
 def download_thumbnail(thumb_url, cache_dir):
@@ -71,7 +100,7 @@ def download_thumbnail(thumb_url, cache_dir):
     if os.path.exists(cache_path):
         return cache_path
 
-    urllib.request.urlretrieve(thumb_url, cache_path)
+    _http_download(thumb_url, cache_path, timeout=20)
     return cache_path
 
 
@@ -127,7 +156,7 @@ class KeywordQueryEventListener(EventListener):
 
             return RenderResultListAction(items)
 
-        except urllib.error.URLError as e:
+        except (urllib.error.URLError, requests.RequestException) as e:
             return RenderResultListAction([
                 ExtensionResultItem(
                     icon='images/icon.png',
@@ -157,7 +186,9 @@ class ItemEnterEventListener(EventListener):
 
             try:
                 dest = os.path.expanduser(f'~/Pictures/{id}.jpg')
-                urllib.request.urlretrieve(wallpaper_url, dest)
+                referer = f"https://wallhaven.cc/w/{id}"
+                headers = {**DEFAULT_HEADERS, "Referer": referer}
+                _http_download(wallpaper_url, dest, timeout=60, headers=headers)
 
                 subprocess.run(['change-wallpaper', dest], check=True)
 
